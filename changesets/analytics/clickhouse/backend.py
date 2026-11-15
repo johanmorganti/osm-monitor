@@ -796,7 +796,7 @@ class _ChangesetPage:
         stop = item.stop if item.stop is not None else start + 1000
         rows = self.backend._rows(
             f"""SELECT {', '.join(RAW_FIELDS)} FROM {self.backend._table} WHERE {self.query.where}
-                ORDER BY created_at DESC LIMIT {int(stop - start)} OFFSET {int(start)}""", self.query.params)
+                ORDER BY created_at DESC, changeset_id DESC LIMIT {int(stop - start)} OFFSET {int(start)}""", self.query.params)
         return [_Record(dict(zip(RAW_FIELDS, row))) for row in rows]
 
 

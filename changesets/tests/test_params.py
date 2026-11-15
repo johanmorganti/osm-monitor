@@ -1,12 +1,16 @@
 from datetime import date, datetime
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
 from django.test import SimpleTestCase
 from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
 from changesets.api.params import BadParameter, parse_bbox, parse_bound, pick_interval, resolve_filters, fill_buckets, param_with_alias
-from changesets.analytics import Filters
-from changesets.api.views import ChangesetPagination
+from changesets.analytics import ChangesetQuery, Filters
+from changesets.analytics.clickhouse.backend import _ChangesetPage
+from changesets.api.views import ChangesetPagination, ChangesetQueryView
 
 
 def request(**query):
@@ -177,3 +181,31 @@ class ParamAliasTests(SimpleTestCase):
         self.assertEqual(get(), '')
         with self.assertRaises(BadParameter):
             get(contributor='Ann', user='Bob')
+
+
+class ChangesetListTests(SimpleTestCase):
+    def test_a_backward_window_is_a_400_before_any_query(self):
+        view = ChangesetQueryView.as_view()
+        for query in [dict(start_date='2026-10-10', end_date='2026-10-09'),
+                      dict(start_date='2026-10-09T12:00:00Z', end_date='2026-10-09T12:00:00Z'),
+                      dict(start_date='2099-01-01')]:
+            with self.subTest(query=query):
+                response = view(APIRequestFactory().get('/api/changesets/', query))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data, {'error': 'end_date must be after start_date'})
+
+    def test_one_day_is_a_forward_window(self):
+        view = ChangesetQueryView.as_view()
+        with patch('changesets.api.views.backend_for') as backend_for:
+            backend_for.return_value.changesets.return_value = []
+            response = view(APIRequestFactory().get('/api/changesets/', dict(start_date='2026-10-09', end_date='2026-10-09')))
+        self.assertEqual(response.status_code, 200)
+
+    def test_pages_are_ordered_by_changeset_id_within_a_second(self):
+        # Many changesets share a created_at second: without the tie-break, a record at a
+        # page boundary could be on two pages or on none.
+        backend = SimpleNamespace(_table='changesets', _rows=Mock(return_value=[]))
+        page = _ChangesetPage(backend, ChangesetQuery(start='2026-10-09', end_exclusive=date(2026, 10, 10)))
+        page[100:200]
+        sql = backend._rows.call_args.args[0]
+        self.assertIn('ORDER BY created_at DESC, changeset_id DESC LIMIT 100 OFFSET 100', ' '.join(sql.split()))

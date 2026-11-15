@@ -57,14 +57,15 @@ class ChangesetQueryView(APIView):
         tags=['changesets'],
         summary='List changesets',
         description=(
-            'Paginated list of ingested changeset records, newest first, with optional filters. '
+            'Paginated list of ingested changeset records, newest first (by creation time, then by '
+            'changeset id, so pages never overlap), with optional filters. '
             'Always bounded by a date range — defaults to the last 24 hours if start_date/end_date '
             'are omitted (there\'s no unfiltered "everything" mode; use /api/changesets/timeseries/, '
             '/summary/, or /toplist/ for aggregate questions over a large range).'
         ),
         parameters=[
             OpenApiParameter('start_date', OpenApiTypes.STR, description='Only changesets created on/after this day (YYYY-MM-DD) or timestamp (ISO 8601, UTC unless an offset is given). Defaults to 24 hours before now.'),
-            OpenApiParameter('end_date', OpenApiTypes.STR, description='Only changesets created on/before this day (YYYY-MM-DD, the whole day included) or before this timestamp (excluded). Defaults to now.'),
+            OpenApiParameter('end_date', OpenApiTypes.STR, description='Only changesets created on/before this day (YYYY-MM-DD, the whole day included) or before this timestamp (excluded). Defaults to now. Must be after start_date (400 otherwise).'),
             OpenApiParameter('contributor', OpenApiTypes.STR, description='OSM username (case-insensitive). Same name as on the other endpoints; `user` is the older name for it.'),
             OpenApiParameter('user', OpenApiTypes.STR, deprecated=True, description='Older name for `contributor`. Giving both with different values is a 400.'),
             OpenApiParameter('editor', OpenApiTypes.STR, description='Editor family (case-insensitive, e.g. "StreetComplete", "iD").'),
@@ -89,6 +90,8 @@ class ChangesetQueryView(APIView):
         utc = lambda value: value.replace(tzinfo=dt_timezone.utc)
         end_dt = utc(parse_bound(end_date, 'end_date', end=True)) if end_date else now
         start_dt = utc(parse_bound(start_date, 'start_date', end=False)) if start_date else (now - timedelta(hours=24))
+        if end_dt <= start_dt:
+            raise BadParameter('end_date must be after start_date')
 
         bbox = None
         if params.get('bbox'):
