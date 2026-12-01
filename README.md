@@ -112,7 +112,7 @@ It becomes two kinds of rows:
   also in the window.
 
 - **Edits to existing objects, kept for all time** (`object_edits`): just time, object, version,
-  changeset and contributor for every version after the first, ~6 bytes each. It feeds the
+  changeset and contributor for every version after the first, ~4 bytes each on disk. It feeds the
   Objects page's "Most Edited Objects last week" (`/api/objects/most-edited/`).
 
 ## Requirements
@@ -141,6 +141,7 @@ python manage.py poll_diffs --backfill-days 0      # live only
 **Bulk dump import** (full history — much faster than the minutely feed):
 ```bash
 python manage.py import_from_dump path/to/changesets-latest.osm[.bz2] --skip N
+python manage.py import_from_dump changesets-latest.osm.bz2 --byte-range START:END   # one of several parallel workers
 ```
 Streams and parses OSM's full [changesets planet dump](https://planet.openstreetmap.org/planet/)
 without loading it into memory, through the same writer as the poller (re-inserted changesets
@@ -156,12 +157,14 @@ Full reference: `/api/docs/` (interactive) or `/api/schema/` (raw OpenAPI). High
 | `GET /api/changesets/timeseries/` | Volume over time, optionally split by dimension |
 | `GET /api/changesets/summary/` | Total changesets / objects changed / average, for a range |
 | `GET /api/changesets/toplist/` | Top N by count or objects changed, for one dimension |
-| `GET /api/changesets/geo/` | Changeset density per geohash-derived grid cell, for the map |
+| `GET /api/changesets/geo/` | Changeset density per geohash-derived grid cell, for the map (`/geo/cell/`: one cell's changesets) |
+| `GET /api/changesets/distribution/` | Changeset-size histogram and exact percentiles (`/distribution/breakdown/`: size quartiles per group or day) |
+| `GET /api/changesets/largest/` | The largest changesets, by objects or by area |
 | `GET /api/objects/most-edited/` | Objects with the most edits over the last 7 days (from the replication diffs) |
-| `GET /api/autocomplete/` | Known contributor/editor/imagery/country values matching a partial query |
+| `GET /api/autocomplete/` | Known contributor/editor/imagery/language/country values matching a partial query |
 
 All the aggregate endpoints share the same filters (`start_date`, `end_date`, `contributor`,
-`editor`, `imagery`, `country`) and default to the last 7 days if no dates are given.
+`editor`, `imagery`, `language`, `country`) and default to the last 7 days if no dates are given.
 
 ## Project structure
 
@@ -179,9 +182,12 @@ changesets/
   ingest/osmchange.py            # Streaming parser for the replication diffs (osmChange)
   ingest/objects.py              # Writes parsed diffs to the ClickHouse object tables
   ingest/reconcile.py            # Re-fetches changesets the feed left open, from the OSM API
-  serializers.py                 # DRF serializer for Changeset
+  ingest/http.py                 # Shared HTTP session (retries, User-Agent) for planet.osm.org and the OSM API
+  serializers.py                 # DRF serializer for raw changeset records (/api/changesets/)
+  exceptions.py                  # API error handler: 400 for a bad parameter, 408/503 when ClickHouse times out or is down
+  context_processors.py          # Datadog RUM settings for the templates
   urls.py                        # /api/... URL patterns
-  osm_fetcher.py                 # Fetches & parses OSM replication XML, batched upsert logic
+  osm_fetcher.py                 # Fetches & parses OSM replication XML, hands each batch to the writers
   geo.py                         # Geohash helpers for the map and the ingest locator
   migrations/                    # Django migrations for the SQLite state (0001_initial)
   data/                          # country_boundaries.geojson (read at ingest by ingest/locate.py)
@@ -193,6 +199,7 @@ changesets/
     import_from_dump.py          # Bulk planet-dump importer
     recompute_locations.py       # Recompute geohash/country in ClickHouse after a location-rule change
     check_backend_parity.py      # Compare ClickHouse with and without its rollups
+    check_object_rollup.py       # Check object_daily_rollup against the changesets' changes_count
   templates/changesets/
     dashboard.html               # Overview page HTML shell only — no server-rendered data
     objects.html                 # Objects page HTML shell only
@@ -203,6 +210,9 @@ changesets/
 static/js/
   common.js                      # Shared chart/map/autocomplete helpers
   dashboard.js, objects.js, editors.js, api_docs.js  # Per-page widget wiring; fetch from the API above
+static/vendor/                   # Front-end libraries (Chart.js, Leaflet, MapLibre, Swagger UI), self-hosted
+tailwind/                        # Tailwind config, compiled to static/css/site.css at image build
+clickhouse/config.d/             # ClickHouse server config (system log retention)
 osm_changeset_api/
   urls.py, settings.py, logging_json.py
 docs/
@@ -210,4 +220,5 @@ docs/
   decisions/                     # Architecture decisions and their reasoning, one per file
   DEPLOYMENT.md                  # Running it: Docker Compose, optional Datadog, full-history import
   todo/                          # Detail files for TODO.md's index (one per open item)
+  images/                        # Screenshots for this README
 ```

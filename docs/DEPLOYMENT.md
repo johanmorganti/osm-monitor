@@ -151,7 +151,7 @@ once the full dump is imported. Point it at the dump's date instead:
 
 ```bash
 docker compose stop poller   # deploy.sh already started it; a running poller would overwrite --reset
-docker compose run --rm --no-deps web python manage.py poll_sequences --reset --backfill-days <days since the dump + 1>
+docker compose run --rm --no-deps poller python manage.py poll_sequences --reset --backfill-days <days since the dump + 1>
 docker compose up -d poller
 ```
 

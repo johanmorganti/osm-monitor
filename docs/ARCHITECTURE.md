@@ -21,12 +21,13 @@ hashed against a user table) and `django.contrib.admin` is not installed, so the
 - `/api/changesets/toplist/` → `ToplistView` (top N by dimension × metric; with `metric=objects` also `dimension=action|object_type|feature` and the object filters)
 - `/api/changesets/geo/` → `GeoView` (changeset density per grid cell; `resolution=coarse|fine`, the latter viewport-scoped via `bbox`; each cell carries its geohash as `cell`), `/api/changesets/geo/cell/` → `GeoCellView` (the changesets of one cell, newest first, paginated — the Overview map's click-to-list panel)
 - `/api/changesets/distribution/` → `DistributionView` (changeset-size histogram, exact percentiles, largest 1%'s share of objects), `/api/changesets/distribution/breakdown/` → `SizeBreakdownView` (size quartiles `by=` a dimension or `day`), `/api/changesets/largest/` → `LargestView` (largest changesets `by=objects|area`; `by=objects` takes the object filters)
+- `/api/autocomplete/` → `AutocompleteView` (known values of a filter dimension matching a partial query, for the filter inputs), `/api/batch-progress/` → `BatchProgressView` (the poller's position, for the status page and the compose healthcheck)
 - `/api/objects/most-edited/` → `MostEditedObjectsView` (objects with the most edits over the last 7 days, from `object_edits`; the Objects page's "Most Edited Objects last week")
 - `/api/docs/` → `ApiDocsView` (the API / MCP page: how to use the REST API and the MCP server, the MCP tools, and the Swagger UI reference from drf-spectacular inside the site's layout), `/api/schema/` the raw OpenAPI schema — the authoritative API reference
 - `/mcp` → `mcp_endpoint` (MCP server, Streamable HTTP: one tool per endpoint above, each calling it in-process; see [`decisions/mcp-server.md`](decisions/mcp-server.md))
 
 The aggregate endpoints default to the last 7 days when no dates are given; `start_date`/`end_date` also take UTC timestamps (the end then excluded) for any time window, e.g. one point of an hourly series. Static files are
-served by Django itself in `DEBUG` mode (`django.conf.urls.static`).
+served by WhiteNoise from the files collected at image build, with hashed names.
 
 Ingestion: `manage.py poll_sequences` (continuous poller; first run takes `--start <seq>` or the
 `INITIAL_SEQUENCE` env var) and `manage.py import_from_dump` (bulk planet dump) are the only two
@@ -57,10 +58,11 @@ Two independent processes ingest changesets and safely converge:
   days (`--backfill-days`) to fill in recent history, then retires that backward walk
   automatically once it reaches the floor and continues live-only.
 - **`manage.py import_from_dump`** streams OSM's full changesets planet dump (the whole history
-  since 2005, as one very large XML file, optionally bz2-compressed in multiple concatenated
-  streams — `bz2.open` reads them as one). Use this
-  for bulk historical backfill — it's dramatically faster than replaying years of minutely diffs
-  through the poller.
+  since 2005, as one very large XML file, bz2-compressed in ~90,000 concatenated streams). Use
+  this for bulk historical backfill — it's dramatically faster than replaying years of minutely
+  diffs through the poller. One process reads the whole file; with `--byte-range` each of several
+  workers decompresses only the streams in its slice of the compressed file (DEPLOYMENT.md has
+  the commands).
 
 Both paths funnel through the same batch logic in `osm_fetcher.py` (`import_changeset_batch`):
 parse once, compute geohash + country in Python (`changesets/ingest/locate.py`), then hand the
@@ -118,9 +120,10 @@ analogous to a metrics platform's widget types:
 
 All three share the filter parsing (`changesets/api/params.py`: `resolve_filters`,
 `pick_interval`) and the backend contract rather than duplicating that logic per view.
-`dashboard.js` fetches all of what it needs in parallel (`Promise.all`) — more requests than the
-old bundled endpoint, but each is small and independently cacheable, and total load time is
-bounded by the slowest request rather than their sum.
+Each widget fetches its own data through `loadWidget` (`common.js`), lazily, once it nears the
+viewport (`{ eager: true }` for what fills the top of the page): more requests than the old
+bundled endpoint, but each is small and independently cacheable, a slow or failed one only affects
+its own widget, and nothing below the fold is queried until someone scrolls to it.
 
 Every DRF view carries `@extend_schema` annotations (drf-spectacular), so `/api/docs/` stays
 accurate as endpoints change — that page (or `/api/schema/` for the raw OpenAPI document) is the
@@ -161,13 +164,15 @@ the `docker-compose.datadog.yml` override adds everything below, enabled by sett
   containers never run migrations concurrently.
 - `web`: gunicorn, `GUNICORN_WORKERS` `gthread` workers (4 in `docker-compose.yml`) × 8 threads
   (`entrypoint.sh` has the measurement behind the thread count), behind ClickHouse's 30 s query cap.
+  It reads ClickHouse as a SELECT-only user when `CLICKHOUSE_WEB_PASSWORD` is set, so commands
+  that write run in the `poller` service (DEPLOYMENT.md, "ClickHouse logins").
   Workers are recycled (`--max-requests`), and the compose healthcheck asks `/api/batch-progress/`.
 - `poller`: `poll_sequences`, the changeset feed (plus the hourly re-fetch of changesets left
   open, `ingest/reconcile.py`).
 - `diff-poller`: `poll_diffs`, the minutely/daily osmChange diffs into the object tables.
 
 `docker-compose.datadog.yml` optionally adds Datadog tracing (see Observability). `deploy.sh`
-checks `.env` and a clean tree, stamps the build with the current git commit (`GIT_VERSION`, Datadog's
-`DD_VERSION` tag when enabled), builds, runs the unit tests in the new image, then `up -d --wait` and checks the services stay up;
+checks `.env`, stamps the build with the current git commit (`GIT_VERSION`, Datadog's
+`DD_VERSION` tag when enabled; `-dirty`, with the uncommitted files listed, when the tree isn't clean), builds, runs the unit tests in the new image, then `up -d --wait` and checks the services stay up;
 static files are collected in the image build, and `entrypoint.sh` only starts gunicorn (or the given
 command). Running it: `DEPLOYMENT.md`.
