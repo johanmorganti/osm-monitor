@@ -90,7 +90,8 @@ ClickHouse, and serves a Chart.js dashboard plus a public JSON API from it. The 
   `docs/todo/*.md` without a `TODO.md` line pointing to it; when a topic is split, merged or
   superseded, update the link text and the file's contents together.
 - No server- or data-specific state (hosts, current imports) in CLAUDE.md, TODO.md or the README:
-  deployment specifics go in `docs/DEPLOYMENT.md`.
+  deployment specifics go in `docs/DEPLOYMENT.md`. One exception, on purpose: the README's link
+  to the public site. → [documentation-layout](docs/decisions/documentation-layout.md)
 
 ## File map
 

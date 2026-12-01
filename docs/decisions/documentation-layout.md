@@ -24,3 +24,11 @@ history (evidence, numbers, false starts) inline. It holds **one line per item o
 know what it is and whether it's relevant, with a link to `docs/todo/<slug>.md` for the reasoning,
 evidence, and remaining steps. The same index-plus-detail-file pattern as `docs/decisions/` above,
 and as the template / JS split ([template-js-separation.md](template-js-separation.md)).
+
+## The README links to the public site (2026-12-01)
+
+Server specifics (hosts, current imports) stay out of CLAUDE.md, TODO.md and the README and go in
+`docs/DEPLOYMENT.md`, so the repository describes the software rather than one installation of it.
+The README's "Try it at https://osm-monitor.johan.sh" line is the one exception, asked for by the
+owner: the project is shown to the OpenStreetMap community, and people reading the README should
+be able to try it. Keep that line; don't add other hosts next to it.
