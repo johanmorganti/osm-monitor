@@ -1280,7 +1280,9 @@ function cacheTopValues(field, names) {
     topValueCache[field] = names;
 }
 
-function renderSuggestions(dropdownId, inputId, values) {
+// `labelOf` (optional): the text shown for a value, when it isn't the value
+// itself (a country code shown with its name).
+function renderSuggestions(dropdownId, inputId, values, labelOf) {
     const dropdown = document.getElementById(dropdownId);
     if (!dropdown) return;
     if (!values.length) {
@@ -1294,7 +1296,7 @@ function renderSuggestions(dropdownId, inputId, values) {
         btn.type = 'button';
         btn.className = 'block w-full text-left px-3 py-1.5 text-sm hover:bg-gray-100';
         btn.dataset.value = v;
-        btn.textContent = v;
+        btn.textContent = labelOf ? labelOf(v) : v;
         // mousedown, not click: fires before the input's blur handler would
         // otherwise hide this dropdown first and swallow the click.
         btn.addEventListener('mousedown', e => {
@@ -1315,6 +1317,10 @@ function renderSuggestions(dropdownId, inputId, values) {
 // exactly the "suggest top 20 first, before autocomplete" ordering asked
 // for, since a plain <datalist> can't guarantee that ordering reliably.
 function wireSuggestions(inputId, dropdownId, field) {
+    if (field === 'country') {
+        wireCountrySuggestions(inputId, dropdownId);
+        return;
+    }
     const input = document.getElementById(inputId);
     if (!input) return;
 
@@ -1352,3 +1358,175 @@ function wireSuggestions(inputId, dropdownId, field) {
         if (e.key === 'Escape') document.getElementById(dropdownId).classList.add('hidden');
     });
 }
+
+// ── Country names ────────────────────────────────────────────────────────────
+// The country filter is an ISO 3166-1 alpha-2 code everywhere (URL, API,
+// ClickHouse's country_code), but people type names: in RUM, November 2026,
+// five visitors in a month filtered on "Korea", "Switzerland", "Denmark",
+// "Russia" or "nederland" and got an empty dashboard. So the box also finds
+// countries by name, in English and in the browser's own language (from
+// Intl.DisplayNames, no data file), and turns a name into its code before it
+// reaches the URL. The codes are the ones country_boundaries.geojson assigns
+// at ingest (changesets/ingest/locate.py).
+const COUNTRY_CODES = (
+    'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BR BS BT BW BY BZ ' +
+    'CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR ' +
+    'GA GB GD GE GG GH GI GL GM GN GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO ' +
+    'JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP ' +
+    'MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY ' +
+    'QA RO RS RU RW SA SB SC SD SE SG SH SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TL TM TN TO TR ' +
+    'TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE ZA ZM ZW'
+).split(' ');
+
+// Other English names people use, which Intl.DisplayNames doesn't give
+// (its name for TR is "Türkiye", for CZ "Czechia").
+const COUNTRY_ALIASES = {
+    CZ: ['Czech Republic'], GB: ['UK', 'Britain', 'England', 'Scotland', 'Wales'], NL: ['Holland'],
+    TR: ['Turkey'], US: ['USA', 'America'], CI: ["Ivory Coast"], MM: ['Burma'], SZ: ['Swaziland'],
+};
+
+// Case- and accent-insensitive form for matching ("Türkiye" = "turkiye").
+function foldText(text) {
+    return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+}
+
+// code -> {english, local}: local only when the browser's language names it
+// differently. Built on first use; without Intl.DisplayNames (very old
+// browsers) codes still work, names just aren't found.
+let countryNameCache = null;
+function countryNames() {
+    if (countryNameCache) return countryNameCache;
+    countryNameCache = {};
+    let english = null;
+    let local = null;
+    try {
+        english = new Intl.DisplayNames(['en'], { type: 'region' });
+        const language = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
+        if (!language.toLowerCase().startsWith('en')) local = new Intl.DisplayNames([language], { type: 'region' });
+    } catch (e) {
+        // No Intl.DisplayNames: codes only.
+    }
+    for (const code of COUNTRY_CODES) {
+        const en = english ? english.of(code) : '';
+        const own = local ? local.of(code) : '';
+        countryNameCache[code] = {
+            english: en && en !== code ? en : '',
+            local: own && own !== code && own !== en ? own : '',
+            aliases: COUNTRY_ALIASES[code] || [],
+        };
+    }
+    return countryNameCache;
+}
+
+// "NL — Netherlands", plus the browser's name when it differs: "NL — Netherlands (Nederland)".
+function countryLabel(code) {
+    const names = countryNames()[code];
+    if (!names || !names.english) return code;
+    return names.local ? `${code} — ${names.english} (${names.local})` : `${code} — ${names.english}`;
+}
+
+// Codes matching what was typed, best first: the code itself, then names
+// starting with it, then names containing it.
+function matchCountries(query) {
+    const q = foldText(query);
+    if (!q) return [];
+    const byCode = [], byStart = [], byWord = [];
+    for (const code of COUNTRY_CODES) {
+        const names = countryNames()[code];
+        const folded = [names.english, names.local, ...names.aliases].filter(Boolean).map(foldText);
+        if (code.toLowerCase() === q) byCode.push(code);
+        else if (folded.some(n => n.startsWith(q))) byStart.push(code);
+        else if (folded.some(n => n.includes(q))) byWord.push(code);
+    }
+    return [...byCode, ...byStart, ...byWord];
+}
+
+// The code a typed value stands for, or null: a code (any case), the
+// "(none)" bucket, a name exactly, or a partial name only one country has.
+function resolveCountry(value) {
+    const trimmed = value.trim();
+    if (trimmed === NONE_BUCKET) return NONE_BUCKET;
+    if (COUNTRY_CODES.includes(trimmed.toUpperCase())) return trimmed.toUpperCase();
+    const q = foldText(trimmed);
+    for (const code of COUNTRY_CODES) {
+        const names = countryNames()[code];
+        if ([names.english, names.local, ...names.aliases].filter(Boolean).some(n => foldText(n) === q)) return code;
+    }
+    const matches = matchCountries(trimmed);
+    return matches.length === 1 ? matches[0] : null;
+}
+
+function showCountryError(value) {
+    const note = document.getElementById('country-error');
+    if (!note) return;
+    if (!value) {
+        note.classList.add('hidden');
+        return;
+    }
+    const matches = matchCountries(value);
+    const names = matches.slice(0, 3).map(code => `${countryNames()[code].english || code} (${code})`);
+    note.textContent = matches.length > 1
+        ? `"${value}" matches several countries: ${names.join(', ')}${matches.length > 3 ? ', …' : ''}.`
+        : `Unknown country "${value}": type a country name or code.`;
+    note.classList.remove('hidden');
+}
+
+// The country box: suggestions from the names (no request: the list is
+// complete client-side), top countries first when it's empty, and a name
+// turned into its code when the form is applied (or an error instead of an
+// empty dashboard; it sits where the list opens, so typing clears it).
+function wireCountrySuggestions(inputId, dropdownId) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+
+    function suggest() {
+        const q = input.value;
+        const values = q
+            ? matchCountries(q).slice(0, SUGGEST_MAX_RESULTS)
+            : (topValueCache.country || []).slice(0, SUGGEST_ON_FOCUS_COUNT);
+        renderSuggestions(dropdownId, inputId, values, countryLabel);
+    }
+
+    input.addEventListener('focus', () => {
+        if (!input.value) suggest();
+    });
+    input.addEventListener('input', () => {
+        showCountryError('');
+        suggest();
+    });
+    input.addEventListener('blur', () => {
+        document.getElementById(dropdownId).classList.add('hidden');
+    });
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Escape') document.getElementById(dropdownId).classList.add('hidden');
+    });
+
+    if (input.form) {
+        input.form.addEventListener('submit', e => {
+            if (!input.value.trim()) return;
+            const code = resolveCountry(input.value);
+            if (code) {
+                input.value = code;
+                return;
+            }
+            e.preventDefault();
+            showCountryError(input.value.trim());
+        });
+    }
+}
+
+// A name already in the URL (an old link, a bookmark): replaced by its code
+// before any widget fetches, so the page shows that country; one that matches
+// no country, or several, gets the message instead of an empty dashboard.
+(function resolveCountryInUrl() {
+    const params = new URLSearchParams(window.location.search);
+    const value = params.get('country');
+    if (!value) return;
+    const code = resolveCountry(value);
+    if (code === null) {
+        showCountryError(value);
+    } else if (code !== value) {
+        params.set('country', code);
+        history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+    }
+})();
