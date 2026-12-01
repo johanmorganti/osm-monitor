@@ -4,6 +4,10 @@ A Django application that continuously ingests [OpenStreetMap](https://www.opens
 changeset data, stores it in ClickHouse, and serves it through a Chart.js analytics dashboard and a
 public REST API.
 
+<p align="center">
+  <img src="docs/images/overview.webp" alt="The Overview page: a changeset density map, changesets over time, and the top contributors, editors, imagery providers and countries with their own series, for one week" width="600">
+</p>
+
 For the deeper "how it actually works" write-up (data flow, the ingestion
 paths, observability) see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). For architectural
 *decisions* and their reasoning, see [`docs/decisions/`](docs/decisions/README.md); AI agents
