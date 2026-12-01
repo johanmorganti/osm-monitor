@@ -4,9 +4,9 @@ A Django application that continuously ingests [OpenStreetMap](https://www.opens
 changeset data, stores it in ClickHouse, and serves it through a Chart.js analytics dashboard and a
 public REST API.
 
-**Try it at <https://osm-monitor.johan.sh>**: the dashboard, the API reference at
-[`/api/docs/`](https://osm-monitor.johan.sh/api/docs/), and the MCP server at
-`https://osm-monitor.johan.sh/mcp`.
+Try it at ➡️ <https://osm-monitor.johan.sh> ⬅️ : 
+- API reference at [`/api/docs/`](https://osm-monitor.johan.sh/api/docs/)
+- and the MCP server at `https://osm-monitor.johan.sh/mcp`
 
 <p align="center">
   <img src="docs/images/overview.webp" alt="The Overview page: a changeset density map, changesets over time, and the top contributors, editors, imagery providers and countries with their own series, for one week" width="600">
