@@ -126,8 +126,9 @@ def _dispatch(request, method, params):
             body = call_tool(request, name, arguments)
         except KeyError:
             raise RpcError(JSONRPC_INVALID_PARAMS, f'Unknown tool: {name}')
-        except ToolError as e:
-            return _tool_result(str(e), is_error=True)
+        except ToolError:
+            logger.exception('MCP tool %s failed', name)
+            return _tool_result('Tool call failed. Check the arguments or try again later.', is_error=True)
         except Exception:
             logger.exception('MCP tool %s failed', name)
             return _tool_result('Internal error: the query failed. Try again, or narrow the range.', is_error=True)
