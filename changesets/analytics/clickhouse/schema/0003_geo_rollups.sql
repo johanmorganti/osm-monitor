@@ -29,6 +29,16 @@ ORDER BY (cell, day);
 -- 2026-10-06 and 10-10, and it ran out of memory on 10-11. Measured 10-12
 -- with 2 threads: 1.70-2.03 GiB over 3 runs, same duration (182-188 s).
 -- (A lower spill threshold with smaller insert blocks ran out of memory.)
+--
+-- 2026-12-02: spill threshold 1.5 -> 3 GB. Reading changesets FINAL alone
+-- takes ~0.86 GiB here, so past 1.5 GB the query never got back under the
+-- threshold and spilled on almost every block: ~5,000 files of ~0.7 MB. The
+-- final merge opens them all at once, and that merge peaked at 6.3-6.6 GiB,
+-- against a ~6.8 GiB cap; it failed on 4 of the 7 days from 11-26 to 12-02.
+-- With 3 GB (SELECT alone, full history): 883 files, 2.87 GiB peak, 44 s.
+-- Scheduled refreshes since (12-03, 12-04): 2.88 GiB, 825-994 files, ~110 s.
+-- Watch the spill count (ExternalAggregationWritePart in query_log): in the
+-- thousands means the threshold is too close to the baseline again.
 CREATE MATERIALIZED VIEW IF NOT EXISTS geo_cells_daily_refresh
 REFRESH EVERY 1 DAY OFFSET 5 HOUR
 TO geo_cells_daily
@@ -40,7 +50,7 @@ AS SELECT
 FROM changesets FINAL
 WHERE geohash IS NOT NULL AND created_at < toDateTime(today() - 1)
 GROUP BY cell, day
-SETTINGS max_bytes_before_external_group_by = 1500000000, max_threads = 2, max_insert_threads = 1;
+SETTINGS max_bytes_before_external_group_by = 3000000000, max_threads = 2, max_insert_threads = 1;
 
 -- CREATE ... IF NOT EXISTS leaves an existing view as it was: this brings one
 -- created before 2026-10-12 to the query above (same query, kept identical).
@@ -53,7 +63,7 @@ SELECT
 FROM changesets FINAL
 WHERE geohash IS NOT NULL AND created_at < toDateTime(today() - 1)
 GROUP BY cell, day
-SETTINGS max_bytes_before_external_group_by = 1500000000, max_threads = 2, max_insert_threads = 1;
+SETTINGS max_bytes_before_external_group_by = 3000000000, max_threads = 2, max_insert_threads = 1;
 
 -- One row per (day, 3-character cell), derived from geo_cells_daily right
 -- after each of its refreshes.
