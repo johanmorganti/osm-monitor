@@ -28,8 +28,8 @@ def resolve_filters(request, objects=False):
     included) or a timestamp (an exact instant; as the end, excluded), so a
     range can be any time window, e.g. one hourly point. `objects`: also the
     object filters (action, object_type, feature), for the endpoints that
-    count objects from the diffs. Raises BadParameter on an invalid timestamp
-    or object filter."""
+    count objects from the diffs. Raises BadParameter on an invalid timestamp,
+    a range that ends before it starts, or an invalid object filter."""
     params = request.query_params
     start_date = params.get('start_date')
     end_date = params.get('end_date')
@@ -48,8 +48,9 @@ def resolve_filters(request, objects=False):
             else:
                 start_date = (parse_bound(end_date, 'end_date', end=True) - timedelta(days=7)).isoformat()
     if len(start_date) <= 10 and len(end_date) <= 10:
-        parse_bound(start_date, 'start_date', end=False, day_only=True)
-        parse_bound(end_date, 'end_date', end=True, day_only=True)
+        # Days: the end day is included, so start == end is one day.
+        if parse_bound(end_date, 'end_date', end=True, day_only=True) <= parse_bound(start_date, 'start_date', end=False, day_only=True):
+            raise BadParameter('end_date must not be before start_date')
     else:
         start_time = parse_bound(start_date, 'start_date', end=False)
         end_time = parse_bound(end_date, 'end_date', end=True)

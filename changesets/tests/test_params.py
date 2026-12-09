@@ -50,8 +50,14 @@ class ResolveFiltersTests(SimpleTestCase):
                 resolve_filters(request(start_date=start, end_date=end))
 
     def test_window_must_be_forward(self):
-        with self.assertRaises(BadParameter):
-            resolve_filters(request(start_date='2026-10-09T12:00:00Z', end_date='2026-10-09T11:00:00Z'))
+        for start, end in [('2026-10-09T12:00:00Z', '2026-10-09T11:00:00Z'), ('2026-10-10', '2026-10-09'),
+                           ('2026-10-10', '2026-10-09T23:00:00Z'), ('2099-01-01', None)]:
+            with self.subTest(start=start, end=end), self.assertRaises(BadParameter):
+                resolve_filters(request(start_date=start, **({'end_date': end} if end else {})))
+
+    def test_one_day_is_a_range(self):
+        f = resolve_filters(request(start_date='2026-10-09', end_date='2026-10-09'))
+        self.assertEqual((f.start_date, f.end_date), ('2026-10-09', '2026-10-09'))
 
     def test_object_filters_are_checked_only_when_asked(self):
         resolve_filters(request(action='bogus'))
