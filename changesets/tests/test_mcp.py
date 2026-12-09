@@ -1,9 +1,9 @@
 import json
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 
-from changesets.mcp.tools import ToolError
 
 PING = {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}
 
@@ -48,27 +48,31 @@ class McpTests(SimpleTestCase):
     def test_unknown_tool_and_unknown_argument(self):
         unknown = self.post({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'nope'}}).json()
         self.assertEqual(unknown['error']['code'], -32602)
-        with self.assertLogs('changesets.mcp.server', level='ERROR'):
+        with self.assertLogs('changesets.mcp.server', level='WARNING'):
             bad_arg = self.post({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
                                  'params': {'name': 'summary', 'arguments': {'bogus': 1}}}).json()
         self.assertTrue(bad_arg['result']['isError'])
-        self.assertEqual(bad_arg['result']['content'][0]['text'],
-                         'Tool call failed. Check the arguments or try again later.')
+        # The model is told what to fix.
+        self.assertIn('unknown argument', bad_arg['result']['content'][0]['text'])
 
-    def test_tool_error_details_are_logged_but_not_returned(self):
+    def call_with_endpoint_answer(self, status, body):
+        """tools/call `summary`, its endpoint answering `status` with `body`."""
+        response = SimpleNamespace(status_code=status, content=json.dumps(body).encode())
+        match = SimpleNamespace(func=Mock(return_value=response), args=(), kwargs={})
+        with patch('changesets.mcp.tools.resolve', return_value=match):
+            with self.assertLogs('changesets.mcp', level='WARNING') as logs:
+                result = self.post({'jsonrpc': '2.0', 'id': 42, 'method': 'tools/call',
+                                    'params': {'name': 'summary'}}).json()['result']
+        self.assertTrue(result['isError'])
+        return result['content'][0]['text'], logs.output
+
+    def test_an_api_error_message_reaches_the_model(self):
+        text, _ = self.call_with_endpoint_answer(400, {'error': 'end_date must be after start_date'})
+        self.assertEqual(text, 'end_date must be after start_date')
+
+    def test_an_error_body_without_a_message_is_logged_not_returned(self):
         detail = 'SELECT secret FROM private_table; connection=password@internal-db /srv/app/query.py:130'
-        error = ToolError(detail)
-        with patch('changesets.mcp.server.call_tool', side_effect=error):
-            with self.assertLogs('changesets.mcp.server', level='ERROR') as logs:
-                response = self.post({'jsonrpc': '2.0', 'id': 42, 'method': 'tools/call',
-                                      'params': {'name': 'summary'}})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {
-            'jsonrpc': '2.0', 'id': 42,
-            'result': {'content': [{'type': 'text', 'text':
-                                   'Tool call failed. Check the arguments or try again later.'}],
-                       'isError': True},
-        })
-        self.assertNotIn(detail, response.content.decode())
-        self.assertIs(logs.records[0].exc_info[1], error)
-        self.assertIn(detail, logs.output[0])
+        text, logs = self.call_with_endpoint_answer(500, {'trace': detail})
+        self.assertNotIn(detail, text)
+        self.assertIn('HTTP 500', text)
+        self.assertTrue(any(detail in line for line in logs))

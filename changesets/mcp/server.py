@@ -126,9 +126,11 @@ def _dispatch(request, method, params):
             body = call_tool(request, name, arguments)
         except KeyError:
             raise RpcError(JSONRPC_INVALID_PARAMS, f'Unknown tool: {name}')
-        except ToolError:
-            logger.exception('MCP tool %s failed', name)
-            return _tool_result('Tool call failed. Check the arguments or try again later.', is_error=True)
+        except ToolError as e:
+            # A rejected call (bad argument, range too large, ...): its message
+            # is the API's public one, or a generic one (call_tool), never internals.
+            logger.warning('MCP tool %s rejected: %s', name, e)
+            return _tool_result(str(e), is_error=True)
         except Exception:
             logger.exception('MCP tool %s failed', name)
             return _tool_result('Internal error: the query failed. Try again, or narrow the range.', is_error=True)

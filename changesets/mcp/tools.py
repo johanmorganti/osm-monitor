@@ -7,6 +7,7 @@ no query of its own, and an `@extend_schema` change updates the tool too.
 See docs/decisions/mcp-server.md."""
 import io
 import json
+import logging
 from functools import cache
 from urllib.parse import urlencode
 
@@ -28,6 +29,8 @@ TOOL_ENDPOINTS = (
     ('list_changesets', 'changeset-query'),
     ('autocomplete', 'autocomplete'),
 )
+
+logger = logging.getLogger(__name__)
 
 # Every tool only reads public data; repeating a call changes nothing.
 ANNOTATIONS = {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False}
@@ -107,8 +110,15 @@ def call_tool(request, name, arguments):
         response.render()
     body = json.loads(response.content) if response.content else None
     if response.status_code >= 400:
+        # The API's own `error`/`detail` message is public (the REST endpoint
+        # returns the same text) and tells the model what to fix. Any other
+        # error body is never echoed: it could carry internals, so it is only
+        # logged, and the model gets the status code alone.
         message = (body.get('error') or body.get('detail')) if isinstance(body, dict) else None
-        raise ToolError(message or f'HTTP {response.status_code}: {body}')
+        if isinstance(message, str) and message:
+            raise ToolError(message)
+        logger.warning('MCP tool %s: HTTP %s without an error message: %r', name, response.status_code, body)
+        raise ToolError(f'The request failed (HTTP {response.status_code}). Check the arguments or try again later.')
     return body
 
 
